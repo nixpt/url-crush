@@ -1,0 +1,37 @@
+import url { url_encode, url_decode, query_parse, query_stringify, url_parse, url_format, route_match }
+import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false }
+
+fn main() {
+    let s = suite_new("url.crush", "tests/test_url.crush")
+
+    suite_test(s, "percent encoding & query-string round-trip", || {
+        assert_eq(url_encode("hello world&a=1"), "hello%20world%26a%3D1", "encode")
+        assert_eq(url_decode("hello%20world%26a%3D1"), "hello world&a=1", "decode")
+        let qs = query_stringify({"q": "crush lang", "page": 2})
+        let parsed = query_parse(qs)
+        assert_eq(parsed.q, "crush lang", "query q")
+        assert_eq(parsed.page, "2", "query page")
+    })
+
+    suite_test(s, "url_parse and url_format", || {
+        let r = url_parse("https://docs.crushlang.org:8443/guide/caps?v=1&lang=en#top")
+        assert_true(r.ok, "parse ok")
+        assert_eq(r.value.scheme, "https", "scheme")
+        assert_eq(r.value.host, "docs.crushlang.org", "host")
+        assert_eq(r.value.port, "8443", "port")
+        assert_eq(r.value.path, "/guide/caps", "path")
+        assert_eq(r.value.query, "v=1&lang=en", "query")
+        assert_eq(r.value.fragment, "top", "fragment")
+        assert_eq(url_format(r.value), "https://docs.crushlang.org:8443/guide/caps?v=1&lang=en#top", "round-trip")
+    })
+
+    suite_test(s, "route_match with :params", || {
+        let m = route_match("/users/:id/posts/:slug", "/users/42/posts/hello%20world")
+        assert_true(m.matched, "matched")
+        assert_eq(m.params.id, "42", "id param")
+        assert_eq(m.params.slug, "hello world", "decoded slug param")
+        assert_false(route_match("/users/:id", "/posts/42").matched, "non-match")
+    })
+
+    suite_run(s, "text", "")
+}
