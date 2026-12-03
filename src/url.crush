@@ -66,7 +66,7 @@ fn url_decode(s) {
 
 fn query_parse(qs) {
     let s = qs
-    if str.starts_with(s, "?") == 1 {
+    if str.starts_with(s, "?") {
         s = str.substring(s, 1, str.len(s))
     }
     let out = {}
@@ -163,7 +163,7 @@ fn route_match(pattern, path) {
     for i in 0..len(p_segs) {
         let ps = p_segs[i]
         let ts = t_segs[i]
-        if str.starts_with(ps, ":") == 1 {
+        if str.starts_with(ps, ":") {
             params[str.substring(ps, 1, str.len(ps))] = url_decode(ts)
         } else {
             if ps != ts {
