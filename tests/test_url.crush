@@ -66,5 +66,40 @@ fn main() {
         assert_eq(url_decode("%80abc"), rep + "abc", "lone continuation")
     })
 
+    suite_test(s, "url_parse: userinfo, IPv6 hosts, ports", || {
+        let a = url_parse("https://alice:s3cret@example.com:8443/p?x=1#f")
+        assert_true(a.ok, "userinfo ok")
+        assert_eq(a.value.userinfo, "alice:s3cret", "userinfo")
+        assert_eq(a.value.host, "example.com", "host after userinfo")
+        assert_eq(a.value.port, "8443", "port after userinfo")
+        let want = "https://alice:s3cret@example.com:8443/p?x=1#f"
+        assert_eq(url_format(a.value), want, "userinfo round-trip")
+        let at = url_parse("http://a@b@host/")
+        assert_eq(at.value.userinfo, "a@b", "userinfo ends at the last @")
+        assert_eq(at.value.host, "host", "host after last @")
+        let v6 = url_parse("http://[::1]:8080/health")
+        assert_true(v6.ok, "ipv6 ok")
+        assert_eq(v6.value.host, "[::1]", "ipv6 host keeps brackets")
+        assert_eq(v6.value.port, "8080", "ipv6 port")
+        assert_eq(url_format(v6.value), "http://[::1]:8080/health", "ipv6 round-trip")
+        let v6b = url_parse("http://[2001:db8::7]/")
+        assert_eq(v6b.value.host, "[2001:db8::7]", "ipv6 no port")
+        assert_eq(v6b.value.port, "", "ipv6 empty port")
+        assert_eq(url_parse("https://example.com").value.userinfo, "", "no userinfo")
+        let hand = {"scheme": "http", "host": "h", "port": "", "path": "/"}
+        hand["query"] = ""
+        hand["fragment"] = ""
+        assert_eq(url_format(hand), "http://h/", "format without userinfo key")
+    })
+
+    suite_test(s, "url_parse refuses malformed input", || {
+        assert_false(url_parse("http://h:80x/").ok, "non-digit port")
+        assert_false(url_parse("http://[::1/").ok, "unclosed bracket")
+        assert_false(url_parse("http://[::1]x/").ok, "junk after bracket")
+        assert_false(url_parse("/a?next=http://x").ok, "no scheme before ://")
+        assert_false(url_parse("1http://x").ok, "scheme starts with a digit")
+        assert_true(url_parse("git+ssh://h/r").ok, "scheme with +")
+    })
+
     suite_run(s, "text", "")
 }
