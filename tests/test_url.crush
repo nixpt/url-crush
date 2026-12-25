@@ -1,4 +1,4 @@
-import url { url_encode, url_decode, query_parse, query_stringify, url_parse, url_format, route_match }
+import url { url_encode, url_decode, path_decode, query_parse, query_stringify, url_parse, url_format, route_match }
 import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false }
 
 fn main() {
@@ -99,6 +99,14 @@ fn main() {
         assert_false(url_parse("/a?next=http://x").ok, "no scheme before ://")
         assert_false(url_parse("1http://x").ok, "scheme starts with a digit")
         assert_true(url_parse("git+ssh://h/r").ok, "scheme with +")
+    })
+
+    suite_test(s, "+ is a space in queries, not in paths", || {
+        assert_eq(url_decode("a+b"), "a b", "form decode")
+        assert_eq(path_decode("a+b%20c"), "a+b c", "path decode keeps +")
+        assert_eq(query_parse("q=c+%2B+d").q, "c + d", "query value")
+        let m = route_match("/pkg/:name", "/pkg/g++")
+        assert_eq(m.params.name, "g++", "route param keeps +")
     })
 
     suite_run(s, "text", "")

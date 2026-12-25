@@ -132,9 +132,10 @@ fn utf8_text(arr) {
     return str.join(out, "")
 }
 
-// Decodes %XX escapes as UTF-8 bytes ("%C3%A9" is "é") and "+" as a space
-// (form encoding). A "%" not followed by two hex digits is kept as it is.
-fn url_decode(s) {
+// Decodes %XX escapes as UTF-8 bytes ("%C3%A9" is "é"); with `plus_is_space`,
+// "+" is a space (form encoding, for query strings). A "%" not followed by two
+// hex digits is kept as it is.
+fn percent_decode(s, plus_is_space) {
     let n = str.len(s)
     let out = []
     let pending = []
@@ -155,7 +156,7 @@ fn url_decode(s) {
                 out.push(utf8_text(pending))
                 pending = []
             }
-            if ch == "+" {
+            if ch == "+" && plus_is_space {
                 out.push(" ")
             } else {
                 out.push(ch)
@@ -167,6 +168,16 @@ fn url_decode(s) {
         out.push(utf8_text(pending))
     }
     return str.join(out, "")
+}
+
+// Form decoding: "+" is a space. Use it for query strings.
+fn url_decode(s) {
+    return percent_decode(s, true)
+}
+
+// Path decoding: "+" stays "+" (RFC 3986: "+" is only a space in a query).
+fn path_decode(s) {
+    return percent_decode(s, false)
 }
 
 fn query_parse(qs) {
@@ -364,7 +375,7 @@ fn route_match(pattern, path) {
         let ps = p_segs[i]
         let ts = t_segs[i]
         if str.starts_with(ps, ":") {
-            params[str.substring(ps, 1, str.len(ps))] = url_decode(ts)
+            params[str.substring(ps, 1, str.len(ps))] = path_decode(ts)
         } else {
             if ps != ts {
                 return {"matched": false, "params": {}}
