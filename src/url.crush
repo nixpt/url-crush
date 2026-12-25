@@ -13,53 +13,158 @@ fn is_unreserved(c) {
     return c == 45 || c == 46 || c == 95 || c == 126
 }
 
+// UTF-8 bytes of one code point (RFC 3629).
+fn utf8_bytes(cp) {
+    if cp < 128 {
+        return [cp]
+    }
+    if cp < 2048 {
+        return [192 + cp / 64, 128 + cp % 64]
+    }
+    if cp < 65536 {
+        return [224 + cp / 4096, 128 + (cp / 64) % 64, 128 + cp % 64]
+    }
+    return [240 + cp / 262144, 128 + (cp / 4096) % 64, 128 + (cp / 64) % 64, 128 + cp % 64]
+}
+
+// Percent-encodes every byte of the UTF-8 form except the RFC 3986 unreserved
+// set, so "é" is "%C3%A9". Walks characters with str.char_at and skips the ""
+// it returns past the end, so it works whether str.len counts bytes or chars.
 fn url_encode(s) {
     let hex = url_hex_chars()
     let out = []
     for i in 0..str.len(s) {
         let ch = str.char_at(s, i)
-        let code = conv.ord(ch)
-        if is_unreserved(code) {
-            out.push(ch)
-        } else {
-            let hi = (code / 16) % 16
-            let lo = code % 16
-            out.push("%" + str.char_at(hex, hi) + str.char_at(hex, lo))
+        if ch != "" {
+            let code = conv.ord(ch)
+            if is_unreserved(code) {
+                out.push(ch)
+            } else {
+                let bs = utf8_bytes(code)
+                for j in 0..len(bs) {
+                    let b = bs[j]
+                    out.push("%" + str.char_at(hex, b / 16) + str.char_at(hex, b % 16))
+                }
+            }
         }
     }
     return str.join(out, "")
 }
 
 fn hex_nibble(ch) {
+    if ch == "" {
+        return -1
+    }
     let hi = str.index_of("0123456789ABCDEF", str.to_upper(ch))
     return hi
 }
 
-fn url_decode(s) {
-    let n = str.len(s)
+// Decodes UTF-8 bytes to text with the WHATWG Encoding Standard's decoder: each
+// maximal invalid subsequence becomes one U+FFFD, so "%E2%9C" (a truncated
+// "✓") gives one U+FFFD, as browsers and Python's unquote do.
+fn utf8_text(arr) {
+    let n = len(arr)
     let out = []
     let i = 0
     while i < n {
-        let ch = str.char_at(s, i)
-        if ch == "+" {
-            out.push(" ")
-            i = i + 1
+        let b0 = arr[i]
+        i = i + 1
+        if b0 < 128 {
+            out.push(conv.chr(b0))
         } else {
-            if ch == "%" && i + 2 < n {
-                let a = hex_nibble(str.char_at(s, i + 1))
-                let b = hex_nibble(str.char_at(s, i + 2))
-                if a >= 0 && b >= 0 {
-                    out.push(conv.chr(a * 16 + b))
-                    i = i + 3
-                } else {
-                    out.push(ch)
-                    i = i + 1
+            let need = 0
+            let cp = 0
+            let lower = 128
+            let upper = 191
+            if b0 >= 194 && b0 <= 223 {
+                need = 1
+                cp = b0 - 192
+            }
+            if b0 >= 224 && b0 <= 239 {
+                need = 2
+                cp = b0 - 224
+                if b0 == 224 {
+                    lower = 160
                 }
+                if b0 == 237 {
+                    upper = 159
+                }
+            }
+            if b0 >= 240 && b0 <= 244 {
+                need = 3
+                cp = b0 - 240
+                if b0 == 240 {
+                    lower = 144
+                }
+                if b0 == 244 {
+                    upper = 143
+                }
+            }
+            if need == 0 {
+                out.push(conv.chr(65533))
             } else {
-                out.push(ch)
-                i = i + 1
+                let ok = true
+                let k = 0
+                while ok && k < need {
+                    if i >= n {
+                        ok = false
+                    } else {
+                        let b = arr[i]
+                        if b < lower || b > upper {
+                            ok = false
+                        } else {
+                            cp = cp * 64 + (b - 128)
+                            lower = 128
+                            upper = 191
+                            i = i + 1
+                            k = k + 1
+                        }
+                    }
+                }
+                if ok {
+                    out.push(conv.chr(cp))
+                } else {
+                    out.push(conv.chr(65533))
+                }
             }
         }
+    }
+    return str.join(out, "")
+}
+
+// Decodes %XX escapes as UTF-8 bytes ("%C3%A9" is "é") and "+" as a space
+// (form encoding). A "%" not followed by two hex digits is kept as it is.
+fn url_decode(s) {
+    let n = str.len(s)
+    let out = []
+    let pending = []
+    let i = 0
+    while i < n {
+        let ch = str.char_at(s, i)
+        let a = -1
+        let b = -1
+        if ch == "%" {
+            a = hex_nibble(str.char_at(s, i + 1))
+            b = hex_nibble(str.char_at(s, i + 2))
+        }
+        if a >= 0 && b >= 0 {
+            pending.push(a * 16 + b)
+            i = i + 3
+        } else {
+            if len(pending) > 0 {
+                out.push(utf8_text(pending))
+                pending = []
+            }
+            if ch == "+" {
+                out.push(" ")
+            } else {
+                out.push(ch)
+            }
+            i = i + 1
+        }
+    }
+    if len(pending) > 0 {
+        out.push(utf8_text(pending))
     }
     return str.join(out, "")
 }

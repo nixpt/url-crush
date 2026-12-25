@@ -33,5 +33,38 @@ fn main() {
         assert_false(route_match("/users/:id", "/posts/42").matched, "non-match")
     })
 
+    suite_test(s, "percent-encoding uses UTF-8 bytes", || {
+        assert_eq(url_encode("é"), "%C3%A9", "2-byte")
+        assert_eq(url_encode("✓ ok"), "%E2%9C%93%20ok", "3-byte")
+        assert_eq(url_encode("😀/x"), "%F0%9F%98%80%2Fx", "4-byte")
+        assert_eq(url_encode("naïve café"), "na%C3%AFve%20caf%C3%A9", "mixed")
+        assert_eq(url_encode("A-z_0.9~"), "A-z_0.9~", "unreserved untouched")
+    })
+
+    suite_test(s, "percent-decoding reads UTF-8 bytes", || {
+        assert_eq(url_decode("%C3%A9"), "é", "2-byte")
+        assert_eq(url_decode("caf%c3%a9"), "café", "lower-case hex")
+        assert_eq(url_decode("%F0%9F%98%80"), "😀", "4-byte")
+        assert_eq(url_decode(url_encode("naïve café ✓ 😀")), "naïve café ✓ 😀", "round-trip")
+        let r = route_match("/tags/:t", "/tags/caf%C3%A9")
+        assert_eq(r.params.t, "café", "route param")
+        let q = query_parse("q=%E2%9C%93&n=na%C3%AFve")
+        assert_eq(q.q, "✓", "query value")
+        assert_eq(q.n, "naïve", "query value 2")
+    })
+
+    suite_test(s, "invalid escapes and bytes (WHATWG)", || {
+        let rep = conv.chr(65533)
+        assert_eq(url_decode("100%"), "100%", "trailing percent kept")
+        assert_eq(url_decode("%zz%4"), "%zz%4", "bad hex kept")
+        assert_eq(url_decode("%C3%28x"), rep + "(x", "bad continuation")
+        assert_eq(url_decode("%E2%9C"), rep, "truncated: one U+FFFD")
+        assert_eq(url_decode("%E2%9C%93%E2%9C"), "✓" + rep, "valid then truncated")
+        assert_eq(url_decode("%E0%80%80"), rep + rep + rep, "overlong")
+        assert_eq(url_decode("%ED%A0%80"), rep + rep + rep, "surrogate")
+        assert_eq(url_decode("%F4%90%80%80"), rep + rep + rep + rep, "past U+10FFFF")
+        assert_eq(url_decode("%80abc"), rep + "abc", "lone continuation")
+    })
+
     suite_run(s, "text", "")
 }
