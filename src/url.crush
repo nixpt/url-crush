@@ -205,13 +205,72 @@ fn query_stringify(params) {
     return str.join(parts, "&")
 }
 
+fn is_scheme(sch) {
+    let n = str.len(sch)
+    if n == 0 {
+        return false
+    }
+    for i in 0..n {
+        let ch = str.char_at(sch, i)
+        if ch != "" {
+            let c = conv.ord(ch)
+            let alpha = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+            if i == 0 && !alpha {
+                return false
+            }
+            if !alpha && !(c >= 48 && c <= 57) && c != 43 && c != 45 && c != 46 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn is_digits(s) {
+    for i in 0..str.len(s) {
+        let ch = str.char_at(s, i)
+        if ch != "" {
+            let c = conv.ord(ch)
+            if c < 48 || c > 57 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// Index of the last `needle` in `s`, or -1.
+fn last_index_of(s, needle) {
+    let found = -1
+    let base = 0
+    let rest = s
+    let i = str.index_of(rest, needle)
+    while i >= 0 {
+        found = base + i
+        base = found + str.len(needle)
+        rest = str.substring(s, base, str.len(s))
+        i = str.index_of(rest, needle)
+    }
+    return found
+}
+
+fn parse_fail(msg) {
+    return {"ok": false, "value": {}, "error": msg}
+}
+
+// Parses scheme://[userinfo@]host[:port][/path][?query][#fragment] (RFC 3986).
+// userinfo ends at the last "@" of the authority; an IPv6 host keeps its
+// brackets ("[::1]"), as WHATWG's URL.hostname does not but URL.host does.
 fn url_parse(raw) {
     let s = str.trim(raw)
     let scheme_idx = str.index_of(s, "://")
     if scheme_idx <= 0 {
-        return {"ok": false, "value": {}, "error": "missing scheme://"}
+        return parse_fail("missing scheme://")
     }
     let scheme = str.to_lower(str.substring(s, 0, scheme_idx))
+    if !is_scheme(scheme) {
+        return parse_fail("invalid scheme")
+    }
     let rest = str.substring(s, scheme_idx + 3, str.len(s))
     let fragment = ""
     let hash_idx = str.index_of(rest, "#")
@@ -232,18 +291,54 @@ fn url_parse(raw) {
         authority = str.substring(rest, 0, slash_idx)
         path = str.substring(rest, slash_idx, str.len(rest))
     }
+    let userinfo = ""
+    let at_idx = last_index_of(authority, "@")
+    if at_idx >= 0 {
+        userinfo = str.substring(authority, 0, at_idx)
+        authority = str.substring(authority, at_idx + 1, str.len(authority))
+    }
     let host = authority
     let port = ""
-    let colon_idx = str.index_of(authority, ":")
-    if colon_idx >= 0 {
-        host = str.substring(authority, 0, colon_idx)
-        port = str.substring(authority, colon_idx + 1, str.len(authority))
+    let after = ""
+    if str.starts_with(authority, "[") {
+        let close = str.index_of(authority, "]")
+        if close < 0 {
+            return parse_fail("unclosed [ in IPv6 host")
+        }
+        host = str.substring(authority, 0, close + 1)
+        after = str.substring(authority, close + 1, str.len(authority))
+        if str.len(after) > 0 {
+            if !str.starts_with(after, ":") {
+                return parse_fail("unexpected text after IPv6 host")
+            }
+            port = str.substring(after, 1, str.len(after))
+        }
+    } else {
+        let colon_idx = str.index_of(authority, ":")
+        if colon_idx >= 0 {
+            host = str.substring(authority, 0, colon_idx)
+            port = str.substring(authority, colon_idx + 1, str.len(authority))
+        }
     }
-    return {"ok": true, "value": {"scheme": scheme, "host": host, "port": port, "path": path, "query": query, "fragment": fragment}, "error": ""}
+    if !is_digits(port) {
+        return parse_fail("invalid port")
+    }
+    let v = {"scheme": scheme, "userinfo": userinfo, "host": host, "port": port}
+    v["path"] = path
+    v["query"] = query
+    v["fragment"] = fragment
+    return {"ok": true, "value": v, "error": ""}
 }
 
+// The inverse of url_parse. userinfo may be absent (a map built by hand).
 fn url_format(u) {
-    let out = u.scheme + "://" + u.host
+    let out = u.scheme + "://"
+    if u.userinfo != null {
+        if str.len(u.userinfo) > 0 {
+            out = out + u.userinfo + "@"
+        }
+    }
+    out = out + u.host
     if str.len(u.port) > 0 {
         out = out + ":" + u.port
     }
