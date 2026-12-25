@@ -28,7 +28,8 @@ is the inverse; a map without `userinfo` formats without one.
 
 `url_encode` percent-encodes the UTF-8 bytes of every character outside the RFC 3986 unreserved
 set (`A-Z a-z 0-9 - . _ ~`), so `url_encode("café")` is `caf%C3%A9`. `url_decode` reads `%XX`
-escapes as UTF-8 bytes and `+` as a space (form encoding). A `%` not followed by two hex digits is
+escapes as UTF-8 bytes and `+` as a space (form encoding, for query strings); `path_decode` is the
+same but keeps `+`, and `route_match` uses it for path segments. A `%` not followed by two hex digits is
 kept as it is, and invalid UTF-8 becomes U+FFFD, one per maximal invalid subsequence (the WHATWG
 Encoding Standard's rule, which browsers and Python's `unquote` follow).
 
