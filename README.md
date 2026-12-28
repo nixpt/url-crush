@@ -20,8 +20,8 @@ then `import url` in your program. The library needs no capabilities unless its
 
 `url_parse("https://user@[::1]:8443/p?q=1#f")` returns `{ok, value, error}` with `value` holding
 `scheme` (lower-cased), `userinfo` (`user`; it ends at the last `@`), `host` (`[::1]`: an IPv6 host
-keeps its brackets), `port` (`8443`, digits only), `path` (`/` when empty), `query` and `fragment`,
-with no decoding. It refuses an invalid scheme, a non-digit port and an unclosed `[`. `url_format`
+keeps its brackets), `port` (`8443`, digits only, at most 65535), `path` (`/` when empty), `query` and `fragment`,
+with no decoding. It refuses an invalid scheme, a non-digit or out-of-range port and an unclosed `[`. `url_format`
 is the inverse; a map without `userinfo` formats without one.
 
 ## Percent-encoding

@@ -237,6 +237,22 @@ fn is_scheme(sch) {
     return true
 }
 
+// True when a digit string is at most 65535. Leading zeros are fine ("0080"),
+// and a long string stops early instead of overflowing.
+fn port_in_range(s) {
+    let v = 0
+    for i in 0..str.len(s) {
+        let ch = str.char_at(s, i)
+        if ch != "" {
+            v = v * 10 + (conv.ord(ch) - 48)
+            if v > 65535 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
 fn is_digits(s) {
     for i in 0..str.len(s) {
         let ch = str.char_at(s, i)
@@ -333,6 +349,9 @@ fn url_parse(raw) {
     }
     if !is_digits(port) {
         return parse_fail("invalid port")
+    }
+    if !port_in_range(port) {
+        return parse_fail("port out of range (0-65535)")
     }
     let v = {"scheme": scheme, "userinfo": userinfo, "host": host, "port": port}
     v["path"] = path

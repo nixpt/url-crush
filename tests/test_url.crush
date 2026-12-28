@@ -94,6 +94,12 @@ fn main() {
 
     suite_test(s, "url_parse refuses malformed input", || {
         assert_false(url_parse("http://h:80x/").ok, "non-digit port")
+        assert_false(url_parse("http://h:99999/").ok, "port above 65535")
+        assert_false(url_parse("http://h:65536/").ok, "port 65536")
+        assert_false(url_parse("http://[::1]:70000/").ok, "ipv6 port above 65535")
+        assert_false(url_parse("http://h:123456789012345678901234/").ok, "very long port")
+        assert_eq(url_parse("http://h:65535/").value.port, "65535", "port 65535")
+        assert_eq(url_parse("http://h:0080/").value.port, "0080", "leading zeros kept")
         assert_false(url_parse("http://[::1/").ok, "unclosed bracket")
         assert_false(url_parse("http://[::1]x/").ok, "junk after bracket")
         assert_false(url_parse("/a?next=http://x").ok, "no scheme before ://")
