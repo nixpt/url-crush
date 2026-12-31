@@ -1,4 +1,4 @@
-import url { url_encode, url_decode, query_parse, query_stringify, url_parse, url_format, route_match }
+import url { url_encode, url_decode, path_decode, query_parse, query_stringify, url_parse, url_format, route_match }
 import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false }
 
 fn main() {
@@ -31,6 +31,88 @@ fn main() {
         assert_eq(m.params.id, "42", "id param")
         assert_eq(m.params.slug, "hello world", "decoded slug param")
         assert_false(route_match("/users/:id", "/posts/42").matched, "non-match")
+    })
+
+    suite_test(s, "percent-encoding uses UTF-8 bytes", || {
+        assert_eq(url_encode("é"), "%C3%A9", "2-byte")
+        assert_eq(url_encode("✓ ok"), "%E2%9C%93%20ok", "3-byte")
+        assert_eq(url_encode("😀/x"), "%F0%9F%98%80%2Fx", "4-byte")
+        assert_eq(url_encode("naïve café"), "na%C3%AFve%20caf%C3%A9", "mixed")
+        assert_eq(url_encode("A-z_0.9~"), "A-z_0.9~", "unreserved untouched")
+    })
+
+    suite_test(s, "percent-decoding reads UTF-8 bytes", || {
+        assert_eq(url_decode("%C3%A9"), "é", "2-byte")
+        assert_eq(url_decode("caf%c3%a9"), "café", "lower-case hex")
+        assert_eq(url_decode("%F0%9F%98%80"), "😀", "4-byte")
+        assert_eq(url_decode(url_encode("naïve café ✓ 😀")), "naïve café ✓ 😀", "round-trip")
+        let r = route_match("/tags/:t", "/tags/caf%C3%A9")
+        assert_eq(r.params.t, "café", "route param")
+        let q = query_parse("q=%E2%9C%93&n=na%C3%AFve")
+        assert_eq(q.q, "✓", "query value")
+        assert_eq(q.n, "naïve", "query value 2")
+    })
+
+    suite_test(s, "invalid escapes and bytes (WHATWG)", || {
+        let rep = conv.chr(65533)
+        assert_eq(url_decode("100%"), "100%", "trailing percent kept")
+        assert_eq(url_decode("%zz%4"), "%zz%4", "bad hex kept")
+        assert_eq(url_decode("%C3%28x"), rep + "(x", "bad continuation")
+        assert_eq(url_decode("%E2%9C"), rep, "truncated: one U+FFFD")
+        assert_eq(url_decode("%E2%9C%93%E2%9C"), "✓" + rep, "valid then truncated")
+        assert_eq(url_decode("%E0%80%80"), rep + rep + rep, "overlong")
+        assert_eq(url_decode("%ED%A0%80"), rep + rep + rep, "surrogate")
+        assert_eq(url_decode("%F4%90%80%80"), rep + rep + rep + rep, "past U+10FFFF")
+        assert_eq(url_decode("%80abc"), rep + "abc", "lone continuation")
+    })
+
+    suite_test(s, "url_parse: userinfo, IPv6 hosts, ports", || {
+        let a = url_parse("https://alice:s3cret@example.com:8443/p?x=1#f")
+        assert_true(a.ok, "userinfo ok")
+        assert_eq(a.value.userinfo, "alice:s3cret", "userinfo")
+        assert_eq(a.value.host, "example.com", "host after userinfo")
+        assert_eq(a.value.port, "8443", "port after userinfo")
+        let want = "https://alice:s3cret@example.com:8443/p?x=1#f"
+        assert_eq(url_format(a.value), want, "userinfo round-trip")
+        let at = url_parse("http://a@b@host/")
+        assert_eq(at.value.userinfo, "a@b", "userinfo ends at the last @")
+        assert_eq(at.value.host, "host", "host after last @")
+        let v6 = url_parse("http://[::1]:8080/health")
+        assert_true(v6.ok, "ipv6 ok")
+        assert_eq(v6.value.host, "[::1]", "ipv6 host keeps brackets")
+        assert_eq(v6.value.port, "8080", "ipv6 port")
+        assert_eq(url_format(v6.value), "http://[::1]:8080/health", "ipv6 round-trip")
+        let v6b = url_parse("http://[2001:db8::7]/")
+        assert_eq(v6b.value.host, "[2001:db8::7]", "ipv6 no port")
+        assert_eq(v6b.value.port, "", "ipv6 empty port")
+        assert_eq(url_parse("https://example.com").value.userinfo, "", "no userinfo")
+        let hand = {"scheme": "http", "host": "h", "port": "", "path": "/"}
+        hand["query"] = ""
+        hand["fragment"] = ""
+        assert_eq(url_format(hand), "http://h/", "format without userinfo key")
+    })
+
+    suite_test(s, "url_parse refuses malformed input", || {
+        assert_false(url_parse("http://h:80x/").ok, "non-digit port")
+        assert_false(url_parse("http://h:99999/").ok, "port above 65535")
+        assert_false(url_parse("http://h:65536/").ok, "port 65536")
+        assert_false(url_parse("http://[::1]:70000/").ok, "ipv6 port above 65535")
+        assert_false(url_parse("http://h:123456789012345678901234/").ok, "very long port")
+        assert_eq(url_parse("http://h:65535/").value.port, "65535", "port 65535")
+        assert_eq(url_parse("http://h:0080/").value.port, "0080", "leading zeros kept")
+        assert_false(url_parse("http://[::1/").ok, "unclosed bracket")
+        assert_false(url_parse("http://[::1]x/").ok, "junk after bracket")
+        assert_false(url_parse("/a?next=http://x").ok, "no scheme before ://")
+        assert_false(url_parse("1http://x").ok, "scheme starts with a digit")
+        assert_true(url_parse("git+ssh://h/r").ok, "scheme with +")
+    })
+
+    suite_test(s, "+ is a space in queries, not in paths", || {
+        assert_eq(url_decode("a+b"), "a b", "form decode")
+        assert_eq(path_decode("a+b%20c"), "a+b c", "path decode keeps +")
+        assert_eq(query_parse("q=c+%2B+d").q, "c + d", "query value")
+        let m = route_match("/pkg/:name", "/pkg/g++")
+        assert_eq(m.params.name, "g++", "route param keeps +")
     })
 
     suite_run(s, "text", "")

@@ -13,55 +13,171 @@ fn is_unreserved(c) {
     return c == 45 || c == 46 || c == 95 || c == 126
 }
 
+// UTF-8 bytes of one code point (RFC 3629).
+fn utf8_bytes(cp) {
+    if cp < 128 {
+        return [cp]
+    }
+    if cp < 2048 {
+        return [192 + cp / 64, 128 + cp % 64]
+    }
+    if cp < 65536 {
+        return [224 + cp / 4096, 128 + (cp / 64) % 64, 128 + cp % 64]
+    }
+    return [240 + cp / 262144, 128 + (cp / 4096) % 64, 128 + (cp / 64) % 64, 128 + cp % 64]
+}
+
+// Percent-encodes every byte of the UTF-8 form except the RFC 3986 unreserved
+// set, so "é" is "%C3%A9". Walks characters with str.char_at and skips the ""
+// it returns past the end, so it works whether str.len counts bytes or chars.
 fn url_encode(s) {
     let hex = url_hex_chars()
     let out = []
     for i in 0..str.len(s) {
         let ch = str.char_at(s, i)
-        let code = conv.ord(ch)
-        if is_unreserved(code) {
-            out.push(ch)
-        } else {
-            let hi = (code / 16) % 16
-            let lo = code % 16
-            out.push("%" + str.char_at(hex, hi) + str.char_at(hex, lo))
+        if ch != "" {
+            let code = conv.ord(ch)
+            if is_unreserved(code) {
+                out.push(ch)
+            } else {
+                let bs = utf8_bytes(code)
+                for j in 0..len(bs) {
+                    let b = bs[j]
+                    out.push("%" + str.char_at(hex, b / 16) + str.char_at(hex, b % 16))
+                }
+            }
         }
     }
     return str.join(out, "")
 }
 
 fn hex_nibble(ch) {
+    if ch == "" {
+        return -1
+    }
     let hi = str.index_of("0123456789ABCDEF", str.to_upper(ch))
     return hi
 }
 
-fn url_decode(s) {
-    let n = str.len(s)
+// Decodes UTF-8 bytes to text with the WHATWG Encoding Standard's decoder: each
+// maximal invalid subsequence becomes one U+FFFD, so "%E2%9C" (a truncated
+// "✓") gives one U+FFFD, as browsers and Python's unquote do.
+fn utf8_text(arr) {
+    let n = len(arr)
     let out = []
     let i = 0
     while i < n {
-        let ch = str.char_at(s, i)
-        if ch == "+" {
-            out.push(" ")
-            i = i + 1
+        let b0 = arr[i]
+        i = i + 1
+        if b0 < 128 {
+            out.push(conv.chr(b0))
         } else {
-            if ch == "%" && i + 2 < n {
-                let a = hex_nibble(str.char_at(s, i + 1))
-                let b = hex_nibble(str.char_at(s, i + 2))
-                if a >= 0 && b >= 0 {
-                    out.push(conv.chr(a * 16 + b))
-                    i = i + 3
-                } else {
-                    out.push(ch)
-                    i = i + 1
+            let need = 0
+            let cp = 0
+            let lower = 128
+            let upper = 191
+            if b0 >= 194 && b0 <= 223 {
+                need = 1
+                cp = b0 - 192
+            }
+            if b0 >= 224 && b0 <= 239 {
+                need = 2
+                cp = b0 - 224
+                if b0 == 224 {
+                    lower = 160
                 }
+                if b0 == 237 {
+                    upper = 159
+                }
+            }
+            if b0 >= 240 && b0 <= 244 {
+                need = 3
+                cp = b0 - 240
+                if b0 == 240 {
+                    lower = 144
+                }
+                if b0 == 244 {
+                    upper = 143
+                }
+            }
+            if need == 0 {
+                out.push(conv.chr(65533))
             } else {
-                out.push(ch)
-                i = i + 1
+                let ok = true
+                let k = 0
+                while ok && k < need {
+                    if i >= n {
+                        ok = false
+                    } else {
+                        let b = arr[i]
+                        if b < lower || b > upper {
+                            ok = false
+                        } else {
+                            cp = cp * 64 + (b - 128)
+                            lower = 128
+                            upper = 191
+                            i = i + 1
+                            k = k + 1
+                        }
+                    }
+                }
+                if ok {
+                    out.push(conv.chr(cp))
+                } else {
+                    out.push(conv.chr(65533))
+                }
             }
         }
     }
     return str.join(out, "")
+}
+
+// Decodes %XX escapes as UTF-8 bytes ("%C3%A9" is "é"); with `plus_is_space`,
+// "+" is a space (form encoding, for query strings). A "%" not followed by two
+// hex digits is kept as it is.
+fn percent_decode(s, plus_is_space) {
+    let n = str.len(s)
+    let out = []
+    let pending = []
+    let i = 0
+    while i < n {
+        let ch = str.char_at(s, i)
+        let a = -1
+        let b = -1
+        if ch == "%" {
+            a = hex_nibble(str.char_at(s, i + 1))
+            b = hex_nibble(str.char_at(s, i + 2))
+        }
+        if a >= 0 && b >= 0 {
+            pending.push(a * 16 + b)
+            i = i + 3
+        } else {
+            if len(pending) > 0 {
+                out.push(utf8_text(pending))
+                pending = []
+            }
+            if ch == "+" && plus_is_space {
+                out.push(" ")
+            } else {
+                out.push(ch)
+            }
+            i = i + 1
+        }
+    }
+    if len(pending) > 0 {
+        out.push(utf8_text(pending))
+    }
+    return str.join(out, "")
+}
+
+// Form decoding: "+" is a space. Use it for query strings.
+fn url_decode(s) {
+    return percent_decode(s, true)
+}
+
+// Path decoding: "+" stays "+" (RFC 3986: "+" is only a space in a query).
+fn path_decode(s) {
+    return percent_decode(s, false)
 }
 
 fn query_parse(qs) {
@@ -100,13 +216,88 @@ fn query_stringify(params) {
     return str.join(parts, "&")
 }
 
+fn is_scheme(sch) {
+    let n = str.len(sch)
+    if n == 0 {
+        return false
+    }
+    for i in 0..n {
+        let ch = str.char_at(sch, i)
+        if ch != "" {
+            let c = conv.ord(ch)
+            let alpha = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+            if i == 0 && !alpha {
+                return false
+            }
+            if !alpha && !(c >= 48 && c <= 57) && c != 43 && c != 45 && c != 46 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// True when a digit string is at most 65535. Leading zeros are fine ("0080"),
+// and a long string stops early instead of overflowing.
+fn port_in_range(s) {
+    let v = 0
+    for i in 0..str.len(s) {
+        let ch = str.char_at(s, i)
+        if ch != "" {
+            v = v * 10 + (conv.ord(ch) - 48)
+            if v > 65535 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+fn is_digits(s) {
+    for i in 0..str.len(s) {
+        let ch = str.char_at(s, i)
+        if ch != "" {
+            let c = conv.ord(ch)
+            if c < 48 || c > 57 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// Index of the last `needle` in `s`, or -1.
+fn last_index_of(s, needle) {
+    let found = -1
+    let base = 0
+    let rest = s
+    let i = str.index_of(rest, needle)
+    while i >= 0 {
+        found = base + i
+        base = found + str.len(needle)
+        rest = str.substring(s, base, str.len(s))
+        i = str.index_of(rest, needle)
+    }
+    return found
+}
+
+fn parse_fail(msg) {
+    return {"ok": false, "value": {}, "error": msg}
+}
+
+// Parses scheme://[userinfo@]host[:port][/path][?query][#fragment] (RFC 3986).
+// userinfo ends at the last "@" of the authority; an IPv6 host keeps its
+// brackets ("[::1]"), as WHATWG's URL.hostname does not but URL.host does.
 fn url_parse(raw) {
     let s = str.trim(raw)
     let scheme_idx = str.index_of(s, "://")
     if scheme_idx <= 0 {
-        return {"ok": false, "value": {}, "error": "missing scheme://"}
+        return parse_fail("missing scheme://")
     }
     let scheme = str.to_lower(str.substring(s, 0, scheme_idx))
+    if !is_scheme(scheme) {
+        return parse_fail("invalid scheme")
+    }
     let rest = str.substring(s, scheme_idx + 3, str.len(s))
     let fragment = ""
     let hash_idx = str.index_of(rest, "#")
@@ -127,18 +318,57 @@ fn url_parse(raw) {
         authority = str.substring(rest, 0, slash_idx)
         path = str.substring(rest, slash_idx, str.len(rest))
     }
+    let userinfo = ""
+    let at_idx = last_index_of(authority, "@")
+    if at_idx >= 0 {
+        userinfo = str.substring(authority, 0, at_idx)
+        authority = str.substring(authority, at_idx + 1, str.len(authority))
+    }
     let host = authority
     let port = ""
-    let colon_idx = str.index_of(authority, ":")
-    if colon_idx >= 0 {
-        host = str.substring(authority, 0, colon_idx)
-        port = str.substring(authority, colon_idx + 1, str.len(authority))
+    let after = ""
+    if str.starts_with(authority, "[") {
+        let close = str.index_of(authority, "]")
+        if close < 0 {
+            return parse_fail("unclosed [ in IPv6 host")
+        }
+        host = str.substring(authority, 0, close + 1)
+        after = str.substring(authority, close + 1, str.len(authority))
+        if str.len(after) > 0 {
+            if !str.starts_with(after, ":") {
+                return parse_fail("unexpected text after IPv6 host")
+            }
+            port = str.substring(after, 1, str.len(after))
+        }
+    } else {
+        let colon_idx = str.index_of(authority, ":")
+        if colon_idx >= 0 {
+            host = str.substring(authority, 0, colon_idx)
+            port = str.substring(authority, colon_idx + 1, str.len(authority))
+        }
     }
-    return {"ok": true, "value": {"scheme": scheme, "host": host, "port": port, "path": path, "query": query, "fragment": fragment}, "error": ""}
+    if !is_digits(port) {
+        return parse_fail("invalid port")
+    }
+    if !port_in_range(port) {
+        return parse_fail("port out of range (0-65535)")
+    }
+    let v = {"scheme": scheme, "userinfo": userinfo, "host": host, "port": port}
+    v["path"] = path
+    v["query"] = query
+    v["fragment"] = fragment
+    return {"ok": true, "value": v, "error": ""}
 }
 
+// The inverse of url_parse. userinfo may be absent (a map built by hand).
 fn url_format(u) {
-    let out = u.scheme + "://" + u.host
+    let out = u.scheme + "://"
+    if u.userinfo != null {
+        if str.len(u.userinfo) > 0 {
+            out = out + u.userinfo + "@"
+        }
+    }
+    out = out + u.host
     if str.len(u.port) > 0 {
         out = out + ":" + u.port
     }
@@ -164,7 +394,7 @@ fn route_match(pattern, path) {
         let ps = p_segs[i]
         let ts = t_segs[i]
         if str.starts_with(ps, ":") {
-            params[str.substring(ps, 1, str.len(ps))] = url_decode(ts)
+            params[str.substring(ps, 1, str.len(ps))] = path_decode(ts)
         } else {
             if ps != ts {
                 return {"matched": false, "params": {}}
