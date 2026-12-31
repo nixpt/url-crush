@@ -1,6 +1,6 @@
 [capsule]
 name        = "url"
-version     = "0.1.0"
+version     = "0.1.1"
 description = "Pure-Crush URL parser/formatter, percent-encoding, query-string codec, and path route matcher (zero capabilities)."
 entry       = "src/url.crush"
 language    = "crush"
